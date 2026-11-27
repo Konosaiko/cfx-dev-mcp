@@ -1,13 +1,15 @@
 # redm-dev-mcp
 
-A local [MCP](https://modelcontextprotocol.io) server that gives AI coding assistants (Claude Code, Cursor, any MCP client) real context for **RedM** development:
+_RedM and FiveM._
 
-- **RDR3 natives**: search more than 7,000 natives by keyword, name or hash, with signatures, descriptions and ready-to-paste Lua calls.
+A local [MCP](https://modelcontextprotocol.io) server that gives AI coding assistants (Claude Code, Cursor, any MCP client) real context for **RedM and FiveM** development (the Cfx.re platform):
+
+- **Natives**: RDR3 (about 7,100), GTA V (about 6,700) and Cfx platform natives (about 900: `RegisterCommand`, statebags, key mappings…). Search by keyword, name or hash, with signatures, descriptions and ready-to-paste Lua calls. Natives of both games are always available, which helps when porting a script from one game to the other.
 - **Your running server**: status, console logs and errors, `ensure`/`restart` of a resource followed by the console output that comes right after.
-- **Your game client**: the F8 console written to the RedM log file (client Lua errors, NUI/JS errors), with native hashes translated to names.
+- **Your game client**: the F8 console written to the RedM or FiveM log file (client Lua errors, NUI/JS errors), with native hashes translated to names.
 - **Your database**: read-only SQL, enforced by a MySQL user that only has `SELECT`.
 
-The server itself runs on your machine and calls no third-party service; its only internet access is downloading the natives database at install time. Code is plain and short so you can audit it: one Node file and one small Lua resource, with `mysql2` as the only dependency.
+The server itself runs on your machine and calls no third-party service; its only internet access is downloading the natives databases at install time. Code is plain and short so you can audit it: one Node file and one small Lua resource, with `mysql2` as the only dependency.
 
 **Privacy:** whatever a tool returns is read by your AI assistant, so it is sent to your model provider. That includes server logs, player names and database rows. Check that this fits your community's rules before using the server and database tools on a server with real players.
 
@@ -17,13 +19,13 @@ The server itself runs on your machine and calls no third-party service; its onl
 
 | Tool | What it does | Needs |
 |---|---|---|
-| `search_natives` | Keyword / name / hash search across RDR3 natives | nothing |
-| `get_native` | Full signature, description, Lua usage (`PascalCase` and `Citizen.InvokeNative`) | nothing |
+| `search_natives` | Keyword / name / hash search; `game` parameter (`rdr3` / `gta5`) to search the other game | nothing |
+| `get_native` | Full signature, description, Lua usage (`PascalCase` and `Citizen.InvokeNative`); shows both versions when a name exists client-side and as a Cfx server native | nothing |
 | `list_namespaces` | Native categories | nothing |
 | `server_status` | Players, resource states, failed resources | bridge |
 | `server_logs` | Server console: latest lines, or everything after a line number (filter: errors only, text) | bridge |
 | `server_command` | `ensure` / `restart` / `start` / `stop` / `refresh`, then returns every console line written since | bridge |
-| `client_logs` | RedM client log (F8): script errors + stack traces, NUI errors | game on the same PC |
+| `client_logs` | RedM / FiveM client log (F8): script errors + stack traces, NUI errors | game on the same PC |
 | `db_tables` | Tables, or the columns of one table | read-only DB user |
 | `db_query` | `SELECT` / `SHOW` / `DESCRIBE` / `EXPLAIN` / `WITH` | read-only DB user |
 
@@ -36,18 +38,34 @@ Requires Node.js 18+.
 ```bash
 git clone https://github.com/<you>/redm-dev-mcp.git
 cd redm-dev-mcp
-npm install            # also downloads the natives database
+npm install            # also downloads the natives databases
 ```
 
-Register it with Claude Code. Only `node path/to/server.mjs` is required; each `-e` line turns on one optional feature.
+Register it with Claude Code. Only `node path/to/server.mjs` is required; each `-e` line turns on one optional feature. Run it **from your server project's folder** with `--scope local`, so the tools only show up when you work on that server:
 
 ```bash
-claude mcp add --scope user redm-dev \
-  -e REDM_BRIDGE_URL=http://127.0.0.1:30120/claude_bridge \
-  -e REDM_BRIDGE_TOKEN=<your token> \
-  -e REDM_DB_URL=mysql://mcp_ro:<password>@127.0.0.1:3306/<your_db> \
+cd /path/to/my-redm-server
+claude mcp add --scope local redm \
+  -e CFX_GAME=rdr3 \
+  -e CFX_BRIDGE_URL=http://127.0.0.1:30120/claude_bridge \
+  -e CFX_BRIDGE_TOKEN=<your token> \
+  -e CFX_DB_URL=mysql://mcp_ro:<password>@127.0.0.1:3306/<your_db> \
   -- node /absolute/path/to/redm-dev-mcp/server.mjs
 ```
+
+### Developing a FiveM server and a RedM server
+
+Register the same program twice, once from each project folder, each with its own game, bridge port, token and database:
+
+```bash
+cd /path/to/my-fivem-server
+claude mcp add --scope local fivem -e CFX_GAME=gta5 \
+  -e CFX_BRIDGE_URL=http://127.0.0.1:30120/claude_bridge -e CFX_BRIDGE_TOKEN=<fivem token> \
+  -e CFX_DB_URL=mysql://mcp_ro:<password>@127.0.0.1:3306/<fivem_db> \
+  -- node /absolute/path/to/redm-dev-mcp/server.mjs
+```
+
+Each session then only sees the tools of the server it works on, so the assistant cannot restart a resource on the wrong server. The natives of the other game stay reachable through the `game` parameter.
 
 For other MCP clients, use the same command, arguments and environment variables in their config.
 
@@ -57,14 +75,17 @@ Passing secrets with `-e` leaves them in your shell history. You can instead edi
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `REDM_BRIDGE_URL` | `http://127.0.0.1:30120/claude_bridge` | Your server's HTTP port (the `endpoint_add_tcp` port) + `/claude_bridge` |
-| `REDM_BRIDGE_TOKEN` | none | Same value as `claude_bridge_token` in `server.cfg` |
-| `REDM_CLIENT_LOG_DIR` | `%LOCALAPPDATA%\RedM\RedM.app\logs` | RedM client log folder |
-| `REDM_DB_URL` | none | MySQL/MariaDB URL of a **read-only** user |
+| `CFX_GAME` | `rdr3` | `rdr3` (RedM) or `gta5` (FiveM): default natives and client log folder |
+| `CFX_BRIDGE_URL` | `http://127.0.0.1:30120/claude_bridge` | Your server's HTTP port (the `endpoint_add_tcp` port) + `/claude_bridge` |
+| `CFX_BRIDGE_TOKEN` | none | Same value as `claude_bridge_token` in `server.cfg` |
+| `CFX_CLIENT_LOG_DIR` | `%LOCALAPPDATA%\RedM\RedM.app\logs` or `%LOCALAPPDATA%\FiveM\FiveM.app\logs` | Client log folder |
+| `CFX_DB_URL` | none | MySQL/MariaDB URL of a **read-only** user |
+
+The older `REDM_*` names (`REDM_BRIDGE_URL`…) are still accepted.
 
 ## Server bridge (optional)
 
-1. Copy `resource/claude_bridge` into your server's `resources` folder.
+1. Copy `resource/claude_bridge` into your server's `resources` folder. The same resource works on FiveM and RedM.
 2. Add this to `server.cfg`, **before** your other `ensure` lines so it captures boot logs:
 
 ```cfg
@@ -82,7 +103,8 @@ Generate a token with `node -e "console.log(require('crypto').randomBytes(24).to
 **Security model**: your server's HTTP port is usually public, so the bridge:
 - answers only requests coming from the machine itself (`127.0.0.1` / `::1`);
 - requires the token, and refuses everything if none is set;
-- can only run the 5 commands above, which are also the only ACE permissions it gets.
+- can only run the 5 commands above, which are also the only ACE permissions it gets;
+- refuses to act on itself: restarting `claude_bridge` from its own HTTP request crashes FXServer, so restart it from the server console.
 
 It is meant for a **development** server running on the same machine as your editor. If a reverse proxy on the same machine forwards public traffic to the server port, every request looks local, and the token becomes the only protection.
 
@@ -120,7 +142,7 @@ npm run update-natives
 
 ## Credits
 
-- Natives data: [alloc8or/rdr3-nativedb-data](https://github.com/alloc8or/rdr3-nativedb-data). It is downloaded at install time and not redistributed here.
+- Natives data: [alloc8or/rdr3-nativedb-data](https://github.com/alloc8or/rdr3-nativedb-data), [alloc8or/gta5-nativedb-data](https://github.com/alloc8or/gta5-nativedb-data) and the Cfx.re natives reference (runtime.fivem.net). They are downloaded at install time and not redistributed here.
 
 ## License
 
