@@ -30,7 +30,7 @@ The server itself runs on your machine and calls no third-party service; its onl
 | `db_tables` | Tables, or the columns of one table | read-only DB user |
 | `db_query` | `SELECT` / `SHOW` / `DESCRIBE` / `EXPLAIN` / `WITH` | read-only DB user |
 
-Tool descriptions and output are currently in French.
+Tool descriptions and output are in English; the assistant still answers in your language.
 
 ## Install
 
@@ -191,6 +191,23 @@ npm run update-natives
 ```
 
 With the plugin, natives live in the plugin's data folder and are downloaded on first use.
+
+## Tests
+
+```bash
+npm test
+```
+
+No install or network needed: the tests use small native files, a fake `claude_bridge` and a fake F8 log from `test/fixtures/`. They cover the MCP protocol, native lookup, the server tools, the client log, and the database guards (grants check, read-only SQL check). GitHub Actions runs them on every push (Linux with Node 18 to 24, Windows with Node 22).
+
+`test/live.test.mjs` also checks the real Lua bridge and a real database, on a **development** server. It only reads, or sends commands the bridge must refuse. It is skipped unless you set:
+
+```bash
+CFX_TEST_BRIDGE_URL=http://127.0.0.1:30120/claude_bridge \
+CFX_TEST_BRIDGE_TOKEN=<token> \
+CFX_TEST_DB_URL=mysql://mcp_ro:<password>@127.0.0.1:3306/<db> \
+node --test test/live.test.mjs
+```
 
 ## Credits
 

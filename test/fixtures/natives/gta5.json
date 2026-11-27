@@ -1,0 +1,18 @@
+{
+  "ENTITY": {
+    "0x3FEF770D40960D5A": {
+      "name": "GET_ENTITY_COORDS",
+      "params": [{ "type": "Entity", "name": "entity" }, { "type": "BOOL", "name": "alive" }],
+      "return_type": "Vector3",
+      "comment": "Gets the current coordinates for a specified entity."
+    }
+  },
+  "PAD": {
+    "0x580417101DDB492F": {
+      "name": "IS_CONTROL_JUST_PRESSED",
+      "params": [{ "type": "int", "name": "control" }, { "type": "int", "name": "action" }],
+      "return_type": "BOOL",
+      "comment": "Returns whether a control was newly pressed since the last check."
+    }
+  }
+}

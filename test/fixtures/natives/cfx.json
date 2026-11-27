@@ -1,0 +1,30 @@
+{
+  "CFX": {
+    "0x1647F1CB": {
+      "name": "GET_ENTITY_COORDS",
+      "params": [{ "name": "entity", "type": "Entity" }],
+      "results": "Vector3",
+      "description": "Gets the current coordinates of an entity, server side.",
+      "apiset": "server"
+    },
+    "0x5FA79B0F": {
+      "name": "REGISTER_COMMAND",
+      "params": [
+        { "name": "commandName", "type": "char*", "description": "The command you want to register." },
+        { "name": "handler", "type": "func", "description": "A handler function that gets called whenever the command is executed." },
+        { "name": "restricted", "type": "BOOL", "description": "If this is a server command and you set this to true, it will add a command.name ACE." }
+      ],
+      "results": "void",
+      "description": "Registered commands can be executed by entering them in the client console.",
+      "apiset": "shared"
+    },
+    "0x8AC7AE9": {
+      "name": "ADD_AUTHORIZED_PARACHUTE_MODEL",
+      "params": [{ "name": "modelNameHash", "type": "int" }],
+      "results": "void",
+      "description": "Adds the given model name hash to the list of valid parachute models.",
+      "apiset": "client",
+      "game": "gta5"
+    }
+  }
+}

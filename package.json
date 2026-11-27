@@ -1,7 +1,7 @@
 {
   "name": "cfx-dev-mcp",
-  "version": "0.5.1",
-  "description": "Serveur MCP local pour le développement RedM et FiveM : natives RDR3, GTA V et Cfx, pont vers le serveur, logs du jeu, base de données en lecture seule.",
+  "version": "0.6.0",
+  "description": "Local MCP server for RedM and FiveM development: RDR3, GTA V and Cfx natives, server bridge, game logs, read-only database.",
   "type": "module",
   "main": "server.mjs",
   "bin": {
@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node server.mjs",
+    "test": "node --test",
     "update-natives": "node scripts/update-natives.mjs",
     "postinstall": "node scripts/update-natives.mjs"
   },

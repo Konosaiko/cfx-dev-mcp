@@ -1,0 +1,5 @@
+[    1000] [b1491_GTAProce]   MainThrd/ Loading resource my_shop
+[    2000] [b1491_GTAProce]   MainThrd/ ^1SCRIPT ERROR: @my_shop/client.lua:12: attempt to index a nil value (local 'shop')^7
+[    2001] [b1491_GTAProce]   MainThrd/ ^3> fn (@my_shop/client.lua:12)^7
+[    3000] [b1491_GTAProce]   MainThrd/ Everything fine here
+[    4000] [b1491_GTAProce]   MainThrd/ Execution of native 00000000d7664fd1 in script host failed

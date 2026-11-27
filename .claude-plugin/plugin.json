@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "cfx-dev-mcp",
   "displayName": "RedM / FiveM dev tools",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Local tools for RedM and FiveM development: RDR3, GTA V and Cfx natives, a bridge to your running server (status, console, restart), the F8 client log, read-only database queries, and a skill to port scripts between RedM and FiveM.",
   "author": { "name": "Konosaiko", "url": "https://github.com/Konosaiko" },
   "homepage": "https://github.com/Konosaiko/cfx-dev-mcp",

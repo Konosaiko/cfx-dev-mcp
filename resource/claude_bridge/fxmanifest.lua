@@ -4,8 +4,8 @@ rdr3_warning 'I acknowledge that this is a prerelease build of RedM, and I am aw
 lua54 'yes'
 
 name 'claude_bridge'
-description 'Pont local pour le serveur MCP cfx-dev-mcp : statut, logs console, ensure/restart (FiveM et RedM).'
-version '0.5.1'
+description 'Local bridge for the cfx-dev-mcp MCP server: status, console logs, ensure/restart (FiveM and RedM).'
+version '0.6.0'
 
 server_only 'yes'
 server_script 'server.lua'
