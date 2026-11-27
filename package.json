@@ -1,6 +1,6 @@
 {
   "name": "redm-dev-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Serveur MCP local pour RedM : natives RDR3, pont vers le serveur, logs du jeu, base de données en lecture seule.",
   "type": "module",
   "main": "server.mjs",

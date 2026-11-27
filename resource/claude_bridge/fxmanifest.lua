@@ -4,8 +4,8 @@ rdr3_warning 'I acknowledge that this is a prerelease build of RedM, and I am aw
 lua54 'yes'
 
 name 'claude_bridge'
-description 'Pont local entre Claude Code (MCP redm-local) et le serveur : statut, logs console, ensure/restart.'
-version '0.1.0'
+description 'Pont local pour le serveur MCP redm-dev-mcp : statut, logs console, ensure/restart.'
+version '0.3.0'
 
 server_only 'yes'
 server_script 'server.lua'
