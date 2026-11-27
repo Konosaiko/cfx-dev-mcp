@@ -1,4 +1,4 @@
--- claude_bridge : pont HTTP local pour le serveur MCP redm-dev-mcp.
+-- claude_bridge : pont HTTP local pour le serveur MCP cfx-dev-mcp.
 --
 -- Sécurité :
 --   * n'accepte que les requêtes venant de la machine elle-même (127.0.0.0/8, ::1),

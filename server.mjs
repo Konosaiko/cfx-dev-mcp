@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// redm-dev-mcp : serveur MCP local pour le développement RedM et FiveM (plateforme Cfx).
+// cfx-dev-mcp : serveur MCP local pour le développement RedM et FiveM (plateforme Cfx).
 //   - natives RDR3, GTA V et Cfx (fichiers locaux, téléchargés à l'installation ou au premier usage) ;
 //   - pont vers le serveur en marche (resource claude_bridge, HTTP local + jeton) ;
 //   - log du jeu (RedM ou FiveM) lancé sur ce PC (console F8) ;
@@ -16,7 +16,7 @@ import { createInterface } from "node:readline";
 import { randomBytes } from "node:crypto";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SERVER_INFO = { name: "redm-dev-mcp", version: "0.5.0" };
+const SERVER_INFO = { name: "cfx-dev-mcp", version: "0.5.1" };
 const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 // ---------- Contenu non fiable (écrit en partie par des joueurs) ----------
@@ -68,7 +68,7 @@ function projectEntry() {
   try {
     projects = JSON.parse(readFileSync(CONFIG_FILE, "utf8")).projects || {};
   } catch (e) {
-    process.stderr.write(`[redm-dev-mcp] ${CONFIG_FILE} illisible : ${e.message}\n`);
+    process.stderr.write(`[cfx-dev-mcp] ${CONFIG_FILE} illisible : ${e.message}\n`);
     return null;
   }
   const here = normPath(dir);
@@ -93,7 +93,7 @@ const setting = (envName, key) => env(envName) || (PROJECT && typeof PROJECT[key
 const GAMES = { rdr3: "RedM (RDR3)", gta5: "FiveM (GTA V)" };
 const GAME = String(setting("GAME", "game") || "rdr3").toLowerCase();
 if (!GAMES[GAME]) {
-  process.stderr.write(`[redm-dev-mcp] jeu « ${GAME} » inconnu (attendu : rdr3 ou gta5)\n`);
+  process.stderr.write(`[cfx-dev-mcp] jeu « ${GAME} » inconnu (attendu : rdr3 ou gta5)\n`);
   process.exit(1);
 }
 
@@ -127,7 +127,7 @@ async function downloadMissing(files) {
         const name = f.replace(/\.json$/, "");
         try {
           const count = await downloadNatives(name, DATA_DIRS[0]);
-          process.stderr.write(`[redm-dev-mcp] natives ${name} téléchargées (${count})\n`);
+          process.stderr.write(`[cfx-dev-mcp] natives ${name} téléchargées (${count})\n`);
         } catch (e) {
           errors.push(`${name} : ${e.message}`);
         }
@@ -940,4 +940,4 @@ rl.on("line", (line) => {
   if (Array.isArray(msg)) msg.forEach(handle); else handle(msg);
 });
 
-process.stderr.write(`[redm-dev-mcp] jeu : ${GAMES[GAME]}, ${nativesFor(GAME).list.length} natives chargées\n`);
+process.stderr.write(`[cfx-dev-mcp] jeu : ${GAMES[GAME]}, ${nativesFor(GAME).list.length} natives chargées\n`);

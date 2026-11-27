@@ -1,6 +1,6 @@
-# redm-dev-mcp
+# cfx-dev-mcp
 
-_RedM and FiveM._
+_Formerly `redm-dev-mcp`. For RedM and FiveM._
 
 A local [MCP](https://modelcontextprotocol.io) server that gives AI coding assistants (Claude Code, Cursor, any MCP client) real context for **RedM and FiveM** development (the Cfx.re platform):
 
@@ -41,8 +41,8 @@ Requires Node.js 18+.
 In Claude Code:
 
 ```
-/plugin marketplace add Konosaiko/redm-dev-mcp
-/plugin install redm-dev-mcp@redm-dev-mcp
+/plugin marketplace add Konosaiko/cfx-dev-mcp
+/plugin install cfx-dev-mcp@cfx-dev-mcp
 ```
 
 This installs the MCP server and the `cfx-porting` skill. Natives are downloaded on first use. Out of the box you only get the native tools, everywhere. To turn on the server, client-log and database tools **for one project**, add it to `~/.cfx-dev-mcp/projects.json` (outside any project, so no secret ends up in a repo):
@@ -70,8 +70,8 @@ The entry is picked from the folder Claude Code is opened in (or any subfolder o
 ### Option B: manual registration
 
 ```bash
-git clone https://github.com/Konosaiko/redm-dev-mcp.git
-cd redm-dev-mcp
+git clone https://github.com/Konosaiko/cfx-dev-mcp.git
+cd cfx-dev-mcp
 npm install            # also downloads the natives databases
 ```
 
@@ -84,7 +84,7 @@ claude mcp add --scope local redm \
   -e CFX_BRIDGE_URL=http://127.0.0.1:30120/claude_bridge \
   -e CFX_BRIDGE_TOKEN=<your token> \
   -e CFX_DB_URL=mysql://mcp_ro:<password>@127.0.0.1:3306/<your_db> \
-  -- node /absolute/path/to/redm-dev-mcp/server.mjs
+  -- node /absolute/path/to/cfx-dev-mcp/server.mjs
 ```
 
 ### Developing a FiveM server and a RedM server
@@ -96,7 +96,7 @@ cd /path/to/my-fivem-server
 claude mcp add --scope local fivem -e CFX_GAME=gta5 \
   -e CFX_BRIDGE_URL=http://127.0.0.1:30120/claude_bridge -e CFX_BRIDGE_TOKEN=<fivem token> \
   -e CFX_DB_URL=mysql://mcp_ro:<password>@127.0.0.1:3306/<fivem_db> \
-  -- node /absolute/path/to/redm-dev-mcp/server.mjs
+  -- node /absolute/path/to/cfx-dev-mcp/server.mjs
 ```
 
 Each session then only sees the tools of the server it works on, so the assistant cannot restart a resource on the wrong server. The natives of the other game stay reachable through the `game` parameter.

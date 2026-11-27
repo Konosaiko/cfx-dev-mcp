@@ -1,6 +1,6 @@
 ---
 name: cfx-porting
-description: Port a script (Cfx resource) between RedM and FiveM, in either direction. Use when the user asks to port, convert, adapt or migrate a RedM / RDR3 / VORP resource to FiveM / GTA V (ESX, QBCore, ox), or a FiveM resource to RedM, or asks what it would take to do so. Works best with the redm-dev-mcp tools (natives of both games, server console, client log).
+description: Port a script (Cfx resource) between RedM and FiveM, in either direction. Use when the user asks to port, convert, adapt or migrate a RedM / RDR3 / VORP resource to FiveM / GTA V (ESX, QBCore, ox), or a FiveM resource to RedM, or asks what it would take to do so. Works best with the cfx-dev-mcp tools (natives of both games, server console, client log).
 ---
 
 # Porting a resource between RedM and FiveM
@@ -11,7 +11,7 @@ RedM and FiveM run on the same platform (Cfx.re: FXServer, Lua 5.4, the same eve
 
 ## Tools
 
-When the `redm-dev-mcp` tools are available (named `search_natives`, `get_native`, `server_command`, … possibly with a prefix):
+When the `cfx-dev-mcp` tools are available (named `search_natives`, `get_native`, `server_command`, … possibly with a prefix):
 
 - `get_native` / `search_natives` take `game: "rdr3"` or `game: "gta5"`. Use them on **both** games for each native you port.
 - `get_native` finds old names still accepted by the game (e.g. `PromptRegisterBegin` → `_UI_PROMPT_REGISTER_BEGIN`) and hashes from `Citizen.InvokeNative(0x…)`.

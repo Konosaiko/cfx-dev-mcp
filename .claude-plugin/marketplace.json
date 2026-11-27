@@ -1,10 +1,10 @@
 {
-  "name": "redm-dev-mcp",
+  "name": "cfx-dev-mcp",
   "owner": { "name": "Konosaiko", "url": "https://github.com/Konosaiko" },
-  "metadata": { "description": "RedM / FiveM development tools for Claude Code", "version": "0.5.0" },
+  "metadata": { "description": "RedM / FiveM development tools for Claude Code", "version": "0.5.1" },
   "plugins": [
     {
-      "name": "redm-dev-mcp",
+      "name": "cfx-dev-mcp",
       "source": "./",
       "description": "RDR3, GTA V and Cfx natives, server bridge, F8 client log, read-only database, and a RedM <-> FiveM porting skill.",
       "category": "development",
