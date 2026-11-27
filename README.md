@@ -8,8 +8,9 @@ A local [MCP](https://modelcontextprotocol.io) server that gives AI coding assis
 - **Your running server**: status, console logs and errors, `ensure`/`restart` of a resource followed by the console output that comes right after.
 - **Your game client**: the F8 console written to the RedM or FiveM log file (client Lua errors, NUI/JS errors), with native hashes translated to names.
 - **Your database**: read-only SQL, enforced by a MySQL user that only has `SELECT`.
+- **A porting skill** (`cfx-porting`): a step-by-step method to port a resource between RedM and FiveM, with native and framework mappings (VORP ↔ ox) checked against real code.
 
-The server itself runs on your machine and calls no third-party service; its only internet access is downloading the natives databases at install time. Code is plain and short so you can audit it: one Node file and one small Lua resource, with `mysql2` as the only dependency.
+The server itself runs on your machine and calls no third-party service; its only internet access is downloading the natives databases (at install time, or on first use). Code is plain and short so you can audit it: one Node file and one small Lua resource, with `mysql2` as the only dependency.
 
 **Privacy:** whatever a tool returns is read by your AI assistant, so it is sent to your model provider. That includes server logs, player names and database rows. Check that this fits your community's rules before using the server and database tools on a server with real players.
 
@@ -35,8 +36,41 @@ Tool descriptions and output are currently in French.
 
 Requires Node.js 18+.
 
+### Option A: Claude Code plugin (recommended)
+
+In Claude Code:
+
+```
+/plugin marketplace add Konosaiko/redm-dev-mcp
+/plugin install redm-dev-mcp@redm-dev-mcp
+```
+
+This installs the MCP server and the `cfx-porting` skill. Natives are downloaded on first use. Out of the box you only get the native tools, everywhere. To turn on the server, client-log and database tools **for one project**, add it to `~/.cfx-dev-mcp/projects.json` (outside any project, so no secret ends up in a repo):
+
+```json
+{
+  "projects": {
+    "C:/Users/me/Desktop/my-redm-server": {
+      "game": "rdr3",
+      "bridgeUrl": "http://127.0.0.1:30120/claude_bridge",
+      "bridgeToken": "<token from server.cfg>",
+      "dbUrl": "mysql://mcp_ro:<password>@127.0.0.1:3306/my_db"
+    },
+    "C:/Users/me/Desktop/my-fivem-server": {
+      "game": "gta5",
+      "bridgeUrl": "http://127.0.0.1:30120/claude_bridge",
+      "bridgeToken": "<other token>"
+    }
+  }
+}
+```
+
+The entry is picked from the folder Claude Code is opened in (or any subfolder of it). Every key is optional; `clientLogDir` overrides the F8 log folder. Restart the Claude Code session after editing the file.
+
+### Option B: manual registration
+
 ```bash
-git clone https://github.com/<you>/redm-dev-mcp.git
+git clone https://github.com/Konosaiko/redm-dev-mcp.git
 cd redm-dev-mcp
 npm install            # also downloads the natives databases
 ```
@@ -80,6 +114,10 @@ Passing secrets with `-e` leaves them in your shell history. You can instead edi
 | `CFX_BRIDGE_TOKEN` | none | Same value as `claude_bridge_token` in `server.cfg` |
 | `CFX_CLIENT_LOG_DIR` | `%LOCALAPPDATA%\RedM\RedM.app\logs` or `%LOCALAPPDATA%\FiveM\FiveM.app\logs` | Client log folder |
 | `CFX_DB_URL` | none | MySQL/MariaDB URL of a **read-only** user |
+| `CFX_CONFIG` | `~/.cfx-dev-mcp/projects.json` | Per-project settings file (plugin install) |
+| `CFX_DATA_DIR` | plugin data folder, else `data/` | Where natives are stored |
+
+Environment variables win over the projects file. Without any setting for the current project, only the native tools are listed.
 
 The older `REDM_*` names (`REDM_BRIDGE_URL`…) are still accepted.
 
@@ -134,11 +172,25 @@ Read-only is enforced in layers:
 
 The real guarantee is the database itself: with only `SELECT`, any write fails.
 
+## Porting skill
+
+The `cfx-porting` skill (in `skills/cfx-porting/`) is loaded when you ask the assistant to port, convert or adapt a resource between RedM and FiveM. It:
+
+1. inventories the resource (natives, `InvokeNative` hashes, framework calls, data such as coordinates and models);
+2. checks every native in **both** games with `get_native` (same name often means different parameters: blips, controls, sprites);
+3. maps framework calls (VORP ↔ ox tables taken from the real source of both, and "read the framework's source" for anything else);
+4. follows the target project's own rules (naming, branches);
+5. validates on the target server through the bridge, and lists what is still untested.
+
+It was checked by porting a real VORP resource to a FiveM `ox` server: the port loaded without errors and created its tables. That test also produced the "player identity changes type" section.
+
 ## Updating natives
 
 ```bash
 npm run update-natives
 ```
+
+With the plugin, natives live in the plugin's data folder and are downloaded on first use.
 
 ## Credits
 

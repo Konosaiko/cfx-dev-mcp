@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // redm-dev-mcp : serveur MCP local pour le développement RedM et FiveM (plateforme Cfx).
-//   - natives RDR3, GTA V et Cfx (fichiers locaux dans data/, téléchargés à l'installation) ;
+//   - natives RDR3, GTA V et Cfx (fichiers locaux, téléchargés à l'installation ou au premier usage) ;
 //   - pont vers le serveur en marche (resource claude_bridge, HTTP local + jeton) ;
 //   - log du jeu (RedM ou FiveM) lancé sur ce PC (console F8) ;
 //   - base de données en lecture seule (seule dépendance : mysql2).
@@ -8,14 +8,15 @@
 // Rien n'est envoyé à un service tiers par ce programme. Mais les résultats des outils
 // sont lus par l'assistant IA, donc transmis au fournisseur du modèle.
 
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { randomBytes } from "node:crypto";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SERVER_INFO = { name: "redm-dev-mcp", version: "0.4.0" };
+const SERVER_INFO = { name: "redm-dev-mcp", version: "0.5.0" };
 const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 // ---------- Contenu non fiable (écrit en partie par des joueurs) ----------
@@ -41,23 +42,101 @@ function untrusted(source, body) {
   ].join("\n");
 }
 
+// ---------- Réglages : variables d'environnement, ou fichier de projets ----------
+
+// Deux façons de configurer :
+//  1. variables d'environnement CFX_* (enregistrement manuel, une connexion par serveur) ;
+//  2. fichier ~/.cfx-dev-mcp/projects.json (installation en plugin) : une entrée par
+//     dossier de projet ; Claude Code donne le dossier courant dans CLAUDE_PROJECT_DIR.
+// Sans réglage pour le projet courant, seuls les outils de natives sont proposés.
+
+// Préfixe CFX_ (ou REDM_, ancien nom accepté).
+const env = (name) => process.env["CFX_" + name] || process.env["REDM_" + name] || "";
+
+const CONFIG_FILE = env("CONFIG") || join(homedir(), ".cfx-dev-mcp", "projects.json");
+
+function normPath(p) {
+  let s = resolve(String(p)).replace(/\\/g, "/").replace(/\/+$/, "");
+  if (process.platform === "win32") s = s.toLowerCase();
+  return s;
+}
+
+function projectEntry() {
+  const dir = process.env.CLAUDE_PROJECT_DIR;
+  if (!dir || !existsSync(CONFIG_FILE)) return null;
+  let projects;
+  try {
+    projects = JSON.parse(readFileSync(CONFIG_FILE, "utf8")).projects || {};
+  } catch (e) {
+    process.stderr.write(`[redm-dev-mcp] ${CONFIG_FILE} illisible : ${e.message}\n`);
+    return null;
+  }
+  const here = normPath(dir);
+  let best = null;
+  for (const [folder, cfg] of Object.entries(projects)) {
+    const f = normPath(folder);
+    if ((here === f || here.startsWith(f + "/")) && (!best || f.length > best.f.length)) best = { f, cfg };
+  }
+  return best && best.cfg && typeof best.cfg === "object" ? { folder: best.f, ...best.cfg } : null;
+}
+
+const PROJECT = projectEntry();
+const FROM_ENV = ["GAME", "BRIDGE_URL", "BRIDGE_TOKEN", "DB_URL", "CLIENT_LOG_DIR"].some((k) => env(k));
+// Outils du serveur, des logs et de la base : seulement pour un projet configuré.
+const PROJECT_MODE = FROM_ENV || !!PROJECT;
+const setting = (envName, key) => env(envName) || (PROJECT && typeof PROJECT[key] === "string" ? PROJECT[key] : "");
+
 // ---------- Jeu et natives ----------
 
 // Jeu de cette connexion : "rdr3" (RedM) ou "gta5" (FiveM). Les outils de natives
 // acceptent aussi un paramètre game pour consulter l'autre jeu (utile pour un portage).
 const GAMES = { rdr3: "RedM (RDR3)", gta5: "FiveM (GTA V)" };
-const GAME = String(process.env.CFX_GAME || "rdr3").toLowerCase();
+const GAME = String(setting("GAME", "game") || "rdr3").toLowerCase();
 if (!GAMES[GAME]) {
-  process.stderr.write(`[redm-dev-mcp] CFX_GAME=${GAME} inconnu (attendu : rdr3 ou gta5)\n`);
+  process.stderr.write(`[redm-dev-mcp] jeu « ${GAME} » inconnu (attendu : rdr3 ou gta5)\n`);
   process.exit(1);
 }
 
 const LABEL = GAME === "gta5" ? "FiveM" : "RedM";
-// Variables d'environnement : préfixe CFX_ (ou REDM_, ancien nom accepté).
-const env = (name) => process.env["CFX_" + name] || process.env["REDM_" + name] || "";
+
+// Dossiers des natives : lecture dans le premier qui a le fichier ; téléchargement
+// dans le premier de la liste (données du plugin, qui survivent aux mises à jour).
+const DATA_DIRS = [
+  process.env.CFX_DATA_DIR,
+  process.env.CLAUDE_PLUGIN_DATA && join(process.env.CLAUDE_PLUGIN_DATA, "natives"),
+  join(HERE, "data"),
+].filter(Boolean);
 
 function readData(file) {
-  try { return JSON.parse(readFileSync(join(HERE, "data", file), "utf8")); } catch { return null; }
+  for (const dir of DATA_DIRS) {
+    const p = join(dir, file);
+    if (!existsSync(p)) continue;
+    try { return JSON.parse(readFileSync(p, "utf8")); } catch { /* fichier abîmé : essayer le suivant */ }
+  }
+  return null;
+}
+
+// Téléchargement à la demande (installation en plugin : pas de npm install avec scripts).
+let downloading = null;
+async function downloadMissing(files) {
+  if (!downloading) {
+    downloading = (async () => {
+      const { downloadNatives } = await import("./scripts/natives-source.mjs");
+      const errors = [];
+      for (const f of files) {
+        const name = f.replace(/\.json$/, "");
+        try {
+          const count = await downloadNatives(name, DATA_DIRS[0]);
+          process.stderr.write(`[redm-dev-mcp] natives ${name} téléchargées (${count})\n`);
+        } catch (e) {
+          errors.push(`${name} : ${e.message}`);
+        }
+      }
+      nativeDbs.clear();
+      if (errors.length) throw new Error(errors.join(" ; "));
+    })().finally(() => { downloading = null; });
+  }
+  return downloading;
 }
 
 // "0x00000000D7664FD1", "0xd7664fd1" -> "0xd7664fd1" (clé de recherche par hash)
@@ -129,11 +208,22 @@ function pickGame(arg) {
   return g;
 }
 
-function requireNatives(game) {
-  const db = nativesFor(game);
-  if (!db.list.length) {
-    throw new Error(`Natives ${GAMES[game]} absentes : lancer \`npm run update-natives\` dans le dossier du serveur MCP.`);
+async function requireNatives(game) {
+  let db = nativesFor(game);
+  // deux tours : un téléchargement déjà en cours pour l'autre jeu n'a peut-être pas pris nos fichiers
+  for (let attempt = 0; attempt < 2 && db.missing.length; attempt++) {
+    try {
+      await downloadMissing(db.missing);
+    } catch (e) {
+      if (!db.list.length) {
+        throw new Error(`Natives ${GAMES[game]} absentes et téléchargement impossible (${e.message}). ` +
+          "Vérifier la connexion internet, ou lancer `npm run update-natives` dans le dossier du serveur MCP.");
+      }
+      break;
+    }
+    db = nativesFor(game);
   }
+  if (!db.list.length) throw new Error(`Natives ${GAMES[game]} absentes.`);
   return db;
 }
 
@@ -188,6 +278,7 @@ function luaUsage(n) {
 function formatNative(n, full) {
   const where = n.namespace === "CFX" ? `CFX, ${n.apiset || "shared"}` : n.namespace;
   const out = [`## ${n.name}  [${where}]`, `Hash : ${n.hash}`, `Signature : ${signature(n)}`];
+  if (n._alias) out.splice(1, 0, `(trouvée à partir de « ${n._alias} » : probablement un ancien nom de cette native, encore accepté par le jeu)`);
   if (n.comment) {
     const c = full || n.comment.length <= 300 ? n.comment : n.comment.slice(0, 300) + "…";
     out.push(`Description : ${c}`);
@@ -217,6 +308,13 @@ function findAll(db, query) {
   for (const key of [lower, snake, "_" + snake]) {
     const hits = db.byName.get(key);
     if (hits) return [...hits].sort((a, b) => (a.namespace === "CFX") - (b.namespace === "CFX"));
+  }
+  // Ancien nom encore accepté par le jeu : PromptRegisterBegin -> _UI_PROMPT_REGISTER_BEGIN.
+  // On cherche un nom qui se termine par celui demandé (au plus 3 candidats).
+  if (snake.length >= 8 && /^[a-z0-9_]+$/.test(snake)) {
+    const suffix = "_" + snake.replace(/^_+/, "");
+    const alias = db.list.filter((n) => n.name.toLowerCase().endsWith(suffix));
+    if (alias.length && alias.length <= 3) return alias.map((n) => ({ ...n, _alias: q }));
   }
   return [];
 }
@@ -268,11 +366,11 @@ function search(db, query, namespace, limit) {
 
 // ---------- Pont vers le serveur en marche (resource claude_bridge) ----------
 
-const BRIDGE_URL = (env("BRIDGE_URL") || "http://127.0.0.1:30120/claude_bridge").replace(/\/$/, "");
-const BRIDGE_TOKEN = env("BRIDGE_TOKEN");
+const BRIDGE_URL = (setting("BRIDGE_URL", "bridgeUrl") || "http://127.0.0.1:30120/claude_bridge").replace(/\/$/, "");
+const BRIDGE_TOKEN = setting("BRIDGE_TOKEN", "bridgeToken");
 
 async function bridge(method, route, body) {
-  if (!BRIDGE_TOKEN) throw new Error("CFX_BRIDGE_TOKEN n'est pas configuré pour le serveur MCP.");
+  if (!BRIDGE_TOKEN) throw new Error(`Jeton du pont non configuré (bridgeToken dans ${CONFIG_FILE}, ou CFX_BRIDGE_TOKEN).`);
   let res;
   try {
     res = await fetch(BRIDGE_URL + route, {
@@ -397,7 +495,7 @@ async function serverCommand(args) {
 // ---------- Logs du jeu (client RedM ou FiveM lancé sur ce PC) ----------
 
 const CLIENT_LOG_DIR =
-  env("CLIENT_LOG_DIR") ||
+  setting("CLIENT_LOG_DIR", "clientLogDir") ||
   join(process.env.LOCALAPPDATA || join(process.env.USERPROFILE || "", "AppData", "Local"), LABEL, `${LABEL}.app`, "logs");
 
 const CLIENT_ERROR_RE = /SCRIPT ERROR|script error|stack traceback|attempt to|Error loading script|Failed to load|Uncaught|TypeError|ReferenceError|\[NUI\].*error|crash/i;
@@ -480,7 +578,7 @@ function clientLogs(args) {
 
 // ---------- Base de données (utilisateur MySQL/MariaDB en lecture seule) ----------
 
-const DB_URL = env("DB_URL");
+const DB_URL = setting("DB_URL", "dbUrl");
 let dbReady = null; // Promise<{ pool, mariadb }>
 
 // Droits acceptés pour l'utilisateur de la base : tout autre droit fait refuser la connexion.
@@ -502,7 +600,7 @@ function checkGrants(grantLines) {
 }
 
 async function db() {
-  if (!DB_URL) throw new Error("CFX_DB_URL n'est pas configuré (ex : mysql://lecteur:motdepasse@127.0.0.1:3306/ma_base).");
+  if (!DB_URL) throw new Error(`Base non configurée (dbUrl dans ${CONFIG_FILE}, ou CFX_DB_URL), ex : mysql://lecteur:motdepasse@127.0.0.1:3306/ma_base.`);
   if (!dbReady) {
     dbReady = (async () => {
       let mysql;
@@ -516,7 +614,7 @@ async function db() {
         const problems = checkGrants(grants.map((r) => String(r[0])));
         if (problems.length) {
           throw new Error(
-            "Connexion refusée : l'utilisateur de CFX_DB_URL a des droits d'écriture ou d'administration. " +
+            "Connexion refusée : l'utilisateur de la base configurée a des droits d'écriture ou d'administration. " +
             "Créer un utilisateur qui n'a que SELECT (voir le README). Droits en cause : " +
             problems.map((p) => stripControl(p).slice(0, 200)).join(" | "));
         }
@@ -740,6 +838,10 @@ const TOOLS = [
   },
 ];
 
+// Hors d'un projet configuré : seulement les natives (rien sur un serveur ou une base).
+const NATIVE_TOOLS = new Set(["search_natives", "get_native", "list_namespaces"]);
+const ACTIVE_TOOLS = PROJECT_MODE ? TOOLS : TOOLS.filter((t) => NATIVE_TOOLS.has(t.name));
+
 async function callTool(name, args) {
   if (!args || typeof args !== "object" || Array.isArray(args)) args = {};
   switch (name) {
@@ -751,7 +853,7 @@ async function callTool(name, args) {
     case "server_command": return serverCommand(args);
     case "search_natives": {
       const game = pickGame(args.game);
-      const db = requireNatives(game);
+      const db = await requireNatives(game);
       if (!tokenize(args.query).length) throw new Error("query est vide : donner des mots-clés, un nom de native ou un hash.");
       const limit = Math.min(Math.max(parseInt(args.limit, 10) || 15, 1), 50);
       const { total, items } = search(db, args.query, args.namespace, limit);
@@ -762,7 +864,7 @@ async function callTool(name, args) {
     }
     case "get_native": {
       const game = pickGame(args.game);
-      const db = requireNatives(game);
+      const db = await requireNatives(game);
       if (!String(args.name_or_hash || "").trim()) throw new Error("name_or_hash est vide.");
       const hits = findAll(db, args.name_or_hash);
       if (hits.length) {
@@ -775,7 +877,7 @@ async function callTool(name, args) {
     }
     case "list_namespaces": {
       const game = pickGame(args.game);
-      const db = requireNatives(game);
+      const db = await requireNatives(game);
       const counts = {};
       for (const n of db.list) counts[n.namespace] = (counts[n.namespace] || 0) + 1;
       return `${GAMES[game]}\n` + Object.entries(counts)
@@ -808,10 +910,10 @@ function handle(msg) {
       case "ping":
         return isRequest && send({ id, result: {} });
       case "tools/list":
-        return send({ id, result: { tools: TOOLS } });
+        return send({ id, result: { tools: ACTIVE_TOOLS } });
       case "tools/call": {
         const toolName = params?.name;
-        if (!TOOLS.some((t) => t.name === toolName)) {
+        if (!ACTIVE_TOOLS.some((t) => t.name === toolName)) {
           return send({ id, error: { code: -32602, message: `Outil inconnu : ${toolName}` } });
         }
         Promise.resolve()

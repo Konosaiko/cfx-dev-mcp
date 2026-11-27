@@ -5,7 +5,7 @@ lua54 'yes'
 
 name 'claude_bridge'
 description 'Pont local pour le serveur MCP redm-dev-mcp : statut, logs console, ensure/restart (FiveM et RedM).'
-version '0.4.0'
+version '0.5.0'
 
 server_only 'yes'
 server_script 'server.lua'
