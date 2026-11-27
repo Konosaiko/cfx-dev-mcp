@@ -1,0 +1,29 @@
+{
+  "name": "redm-dev-mcp",
+  "version": "0.2.0",
+  "description": "Serveur MCP local pour RedM : natives RDR3, pont vers le serveur, logs du jeu, base de données en lecture seule.",
+  "type": "module",
+  "main": "server.mjs",
+  "bin": {
+    "redm-mcp": "server.mjs"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "update-natives": "node scripts/update-natives.mjs",
+    "postinstall": "node scripts/update-natives.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "mysql2": "^3.24.6"
+  },
+  "files": [
+    "server.mjs",
+    "scripts/",
+    "resource/",
+    "README.md",
+    "LICENSE"
+  ]
+}
