@@ -1,7 +1,7 @@
 {
   "name": "cfx-dev-mcp",
   "owner": { "name": "Konosaiko", "url": "https://github.com/Konosaiko" },
-  "metadata": { "description": "RedM / FiveM development tools for Claude Code", "version": "0.6.0" },
+  "metadata": { "description": "RedM / FiveM development tools for Claude Code", "version": "0.7.0" },
   "plugins": [
     {
       "name": "cfx-dev-mcp",

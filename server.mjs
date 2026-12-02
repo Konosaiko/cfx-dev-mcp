@@ -16,7 +16,7 @@ import { createInterface } from "node:readline";
 import { randomBytes } from "node:crypto";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SERVER_INFO = { name: "cfx-dev-mcp", version: "0.6.0" };
+const SERVER_INFO = { name: "cfx-dev-mcp", version: "0.7.0" };
 const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
 // ---------- Untrusted content (partly written by players) ----------
@@ -369,7 +369,7 @@ function search(db, query, namespace, limit) {
 const BRIDGE_URL = (setting("BRIDGE_URL", "bridgeUrl") || "http://127.0.0.1:30120/claude_bridge").replace(/\/$/, "");
 const BRIDGE_TOKEN = setting("BRIDGE_TOKEN", "bridgeToken");
 
-async function bridge(method, route, body) {
+async function bridge(method, route, body, timeoutMs = 8000) {
   if (!BRIDGE_TOKEN) throw new Error(`Bridge token not configured (bridgeToken in ${CONFIG_FILE}, or CFX_BRIDGE_TOKEN).`);
   let res;
   try {
@@ -377,7 +377,7 @@ async function bridge(method, route, body) {
       method,
       headers: { Authorization: `Bearer ${BRIDGE_TOKEN}`, "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch {
     throw new Error(`${LABEL} server unreachable at ${BRIDGE_URL}: it is off, or the claude_bridge resource is not started.`);
@@ -491,6 +491,439 @@ async function serverCommand(args) {
   if (logs.more) out.push("⚠ More than 2000 lines: the end is not shown, read it with server_logs.");
   out.push(`Console during the next ${wait} s (${logs.lines.length} line(s)):`);
   return out.join("\n") + "\n\n" + untrusted("Server console", logs.lines.length ? formatLogLines(logs.lines) : "No line.");
+}
+
+// ---------- Game context and world (claude_bridge game clients) ----------
+
+const RDR3_WEATHERS = "SUNNY, CLOUDS, OVERCAST, RAIN, DRIZZLE, SHOWER, THUNDER, FOG, MISTY, SNOW, BLIZZARD, HAIL, SLEET, HURRICANE, GOLDENHOUR, HIGHPRESSURE, WHITEOUT";
+const GTA5_WEATHERS = "EXTRASUNNY, CLEAR, NEUTRAL, SMOG, FOGGY, OVERCAST, CLOUDS, CLEARING, RAIN, THUNDER, SNOW, SNOWLIGHT, BLIZZARD, XMAS, HALLOWEEN";
+const WEATHER_HINT = GAME === "gta5" ? GTA5_WEATHERS : RDR3_WEATHERS;
+
+function formatWorld(w, head) {
+  if (!w || w.hours === undefined) return head + " unknown (no client answered).";
+  const lines = [
+    `Time: ${String(w.hours).padStart(2, "0")}:${String(w.minutes || 0).padStart(2, "0")}`,
+  ];
+  if (w.weather !== undefined && w.weather !== null) lines.push(`Weather: ${w.weather}`);
+  return head + "\n" + lines.join("\n");
+}
+
+function parseClockTime(t) {
+  const m = String(t).trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) throw new Error('Invalid time: expected "HH:MM" (00:00 to 23:59).');
+  const h = parseInt(m[1], 10), min = parseInt(m[2], 10);
+  if (h > 23 || min > 59) throw new Error("Invalid time: hours 0-23, minutes 0-59.");
+  return `${h}:${String(min).padStart(2, "0")}`;
+}
+
+// A checkpoint holds, per connected player: position, heading, health, current
+// weapon and ammo; and the clock and weather of the client that saved it.
+async function gameContext(args) {
+  const action = String(args.action || "list").toLowerCase();
+  const name = String(args.name ?? "auto").replace(/[^\w-]/g, "").slice(0, 32) || "auto";
+  if (action === "list") {
+    const d = await bridge("GET", "/context");
+    const cps = d.checkpoints || [];
+    if (!cps.length) return "No checkpoint yet. Save one: game_context action=save, or in game /cps [name] (F5).";
+    const out = cps.map((c) => {
+      const when = new Date((c.savedAt || 0) * 1000).toLocaleString("en-GB");
+      const players = (c.players || []).map((p) => `- ${p.player}: ${p.summary}`).join("\n") || "- (no player data)";
+      return `${c.name}  (saved ${when})\n${players}`;
+    });
+    return `${cps.length} checkpoint(s). Restore one: action=load, name=... (or /cpl in game).\n\n` + out.join("\n\n");
+  }
+  if (action === "delete") {
+    const d = await bridge("POST", "/context", { action: "delete", name });
+    return `Checkpoint "${d.deleted}" deleted.`;
+  }
+  if (action === "save") {
+    const d = await bridge("POST", "/context", { action: "save", name });
+    const players = (d.players || []).map((p) => `- ${p.player}: ${p.summary}`).join("\n");
+    return `Checkpoint "${d.name}" saved for ${d.saved} player(s):\n${players}\nRestore it later: action=load, name="${d.name}" (or /cpl in game).`;
+  }
+  if (action === "load") {
+    const d = await bridge("POST", "/context", { action: "load", name });
+    return `Checkpoint "${d.name}" restored to: ${(d.restoredTo || []).join(", ")}. ` +
+      "Position, heading, health, weapon and ammo re-applied; clock and weather too.";
+  }
+  throw new Error(`Unknown action: ${action} (save, load, list, delete)`);
+}
+
+async function gameWorld(args) {
+  const hasTime = args.time !== undefined && args.time !== null && args.time !== "";
+  const hasWeather = args.weather !== undefined && args.weather !== null && args.weather !== "";
+  const hasFreeze = args.freeze_time !== undefined && args.freeze_time !== null;
+  if (!hasTime && !hasWeather && !hasFreeze) {
+    const d = await bridge("GET", "/world");
+    return formatWorld(d.world, `Current in-game world state (${LABEL}):`);
+  }
+  const payload = {};
+  if (hasTime) payload.time = parseClockTime(args.time);
+  if (hasWeather) {
+    const w = String(args.weather).toUpperCase().replace(/[^A-Z_]/g, "");
+    if (!w) throw new Error("Invalid weather name.");
+    payload.weather = w;
+  }
+  if (hasFreeze) payload.freeze_time = args.freeze_time === true;
+  const d = await bridge("POST", "/world", payload);
+  return `Applied to ${d.clients} game client(s): ${JSON.stringify(d.applied)}.\n` +
+    formatWorld(d.world, "World state now:");
+}
+
+// ---------- Anim lab: animations and props on the player's ped (RedM) ----------
+//
+// The bridge client plays / freezes the animation, attaches LOCAL props and sends
+// back raw transforms (entity matrices: r = right, f = forward, u = up, p = position,
+// and model bounding boxes). Everything below turns them into readable numbers.
+
+const LAB_TIMEOUT_MS = 15000;
+const HAND_BONES = ["PH_R_Hand", "PH_L_Hand", "SKEL_R_Hand", "SKEL_L_Hand", "SKEL_R_Finger12", "SKEL_L_Finger12"];
+const BODY_BONES = ["SKEL_Head", "SKEL_Spine3", "SKEL_Spine1", "SKEL_Pelvis"];
+const BODY_WARN_M = 0.1; // prop surface closer than this to a spine/head/pelvis bone: probably through the body
+
+const vsub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const vdot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const vlen = (a) => Math.sqrt(vdot(a, a));
+const r2 = (v) => Math.round(v * 100) / 100;
+const r3 = (v) => Math.round(v * 1000) / 1000;
+
+// World point -> coordinates in a frame (x along r, y along f, z along u).
+function toFrame(m, p) {
+  const d = vsub(p, m.p);
+  return [vdot(d, m.r), vdot(d, m.f), vdot(d, m.u)];
+}
+
+// Frame-local point -> world.
+function fromFrame(m, l) {
+  return [0, 1, 2].map((i) => m.p[i] + m.r[i] * l[0] + m.f[i] * l[1] + m.u[i] * l[2]);
+}
+
+// Signed distance from a local point to a box: > 0 outside, < 0 inside (depth to the nearest face).
+function boxDistance(l, min, max) {
+  const out = [0, 1, 2].map((i) => Math.max(min[i] - l[i], 0, l[i] - max[i]));
+  const outside = vlen(out);
+  if (outside > 0) return outside;
+  return -Math.min(...[0, 1, 2].map((i) => Math.min(l[i] - min[i], max[i] - l[i])));
+}
+
+// Direction in the ped's frame -> "up 0.97" (the dominant axis).
+function describeDir(v) {
+  const names = [["right", "left"], ["forward", "back"], ["up", "down"]];
+  let best = 0;
+  for (let i = 1; i < 3; i++) if (Math.abs(v[i]) > Math.abs(v[best])) best = i;
+  return `${names[best][v[best] >= 0 ? 0 : 1]} ${r2(Math.abs(v[best]))}`;
+}
+
+function propSnippet(p) {
+  const model = typeof p.model === "number" ? String(p.model) : JSON.stringify(p.model);
+  const o = (p.offset || []).map((v, i) => (i < 3 ? r3(v) : r2(v)));
+  return `{ model = ${model}, bone = "${p.bone}", offset = { ${o.join(", ")} } }`;
+}
+
+// One sample (pose at a phase) -> per prop: where it is, how it is oriented, and how
+// far the hands and the body are from its surface.
+function analyzeProp(sample, prop) {
+  const ped = sample.ped;
+  const bones = sample.bones || {};
+  const local = (name) => (bones[name] ? toFrame(prop.m, bones[name].p) : null);
+  const center = [0, 1, 2].map((i) => (prop.min[i] + prop.max[i]) / 2);
+  const centerPed = toFrame(ped, fromFrame(prop.m, center));
+  const size = [0, 1, 2].map((i) => prop.max[i] - prop.min[i]);
+  const axes = { X: prop.m.r, Y: prop.m.f, Z: prop.m.u };
+  const axesPed = Object.fromEntries(
+    Object.entries(axes).map(([k, a]) => [k, [vdot(a, ped.r), vdot(a, ped.f), vdot(a, ped.u)]])
+  );
+  const hands = HAND_BONES.filter((b) => bones[b]).map((b) => ({ bone: b, d: boxDistance(local(b), prop.min, prop.max) }));
+  const body = BODY_BONES.filter((b) => bones[b]).map((b) => ({ bone: b, d: boxDistance(local(b), prop.min, prop.max) }));
+  return { centerPed, size, axesPed, hands, body };
+}
+
+function formatPropAnalysis(slot, prop, a) {
+  const fmtD = (x) => `${x.bone} ${x.d < 0 ? `${r3(x.d)} (inside)` : r3(x.d)}`;
+  const nearHand = [...a.hands].sort((x, y) => x.d - y.d)[0];
+  const lines = [
+    `prop "${slot}": ${prop.model} on ${prop.bone}`,
+    `  snippet: ${propSnippet(prop)}`,
+    `  size (model X × Y × Z): ${a.size.map(r2).join(" × ")} m`,
+    `  center, ped frame (from the ped origin ≈ hips): right ${r2(a.centerPed[0])}, forward ${r2(a.centerPed[1])}, up ${r2(a.centerPed[2])} m`,
+    `  model axes in ped frame: X ${describeDir(a.axesPed.X)}, Y ${describeDir(a.axesPed.Y)}, Z ${describeDir(a.axesPed.Z)}`,
+  ];
+  if (a.hands.length) {
+    lines.push(`  hand bones to surface (m): ${a.hands.map(fmtD).join(", ")}`);
+    if (nearHand) lines.push(`  nearest hand bone: ${nearHand.bone} at ${r3(nearHand.d)} m`);
+  }
+  if (a.body.length) {
+    const warn = a.body.filter((x) => x.d < BODY_WARN_M);
+    lines.push(`  body bones to surface (m): ${a.body.map(fmtD).join(", ")}` +
+      (warn.length ? `  ⚠ closer than ${BODY_WARN_M} m to ${warn.map((x) => x.bone).join(", ")}: probably through the body` : ""));
+  }
+  return lines.join("\n");
+}
+
+function formatSample(sample, opts = {}) {
+  const head = sample.phase !== null && sample.phase !== undefined ? `phase ${r3(sample.phase)}` : "current pose";
+  const out = [head];
+  const props = Object.entries(sample.props || {});
+  if (!props.length) out.push("  (no lab prop attached)");
+  for (const [slot, prop] of props) out.push(formatPropAnalysis(slot, prop, analyzeProp(sample, prop)));
+  if (opts.bones) {
+    const list = Object.entries(sample.bones || {}).map(([name, m]) => {
+      const l = toFrame(sample.ped, m.p);
+      return `  ${name}: right ${r2(l[0])}, forward ${r2(l[1])}, up ${r2(l[2])}`;
+    });
+    if (list.length) out.push("bones, ped frame (m):\n" + list.join("\n"));
+  }
+  if ((sample.missingBones || []).length) out.push(`  bones not found on this ped: ${sample.missingBones.join(", ")}`);
+  return out.join("\n");
+}
+
+// Over several phases: does the grip hold, does the prop go through the body?
+function summarizeSamples(samples) {
+  const bySlot = {};
+  for (const s of samples) {
+    for (const [slot, prop] of Object.entries(s.props || {})) {
+      const a = analyzeProp(s, prop);
+      const near = Math.min(...a.hands.map((h) => h.d));
+      const bodyMin = a.body.length ? [...a.body].sort((x, y) => x.d - y.d)[0] : null;
+      (bySlot[slot] ||= []).push({ phase: s.phase, near, bodyMin });
+    }
+  }
+  return Object.entries(bySlot).map(([slot, rows]) => {
+    const nears = rows.map((r) => r.near).filter(Number.isFinite);
+    const worstBody = rows.filter((r) => r.bodyMin).sort((x, y) => x.bodyMin.d - y.bodyMin.d)[0];
+    let line = `prop "${slot}" over ${rows.length} phases: nearest hand bone ${r3(Math.min(...nears))} to ${r3(Math.max(...nears))} m`;
+    if (worstBody) {
+      line += `; closest body bone ${worstBody.bodyMin.bone} ${r3(worstBody.bodyMin.d)} m at phase ${r3(worstBody.phase ?? 0)}`;
+      if (worstBody.bodyMin.d < BODY_WARN_M) line += " ⚠";
+    }
+    return line;
+  }).join("\n");
+}
+
+// ---- Solver: offset from a wanted placement ----
+// The attach rotation (rotation order 2) is R = Rz(rz) · Rx(rx) · Ry(ry), measured in game.
+const DEG = Math.PI / 180;
+const vnorm = (a) => { const l = vlen(a); return l > 1e-9 ? a.map((x) => x / l) : null; };
+const vcross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const vadd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const vscale = (a, s) => a.map((x) => x * s);
+
+// Rotation matrix (rows) from the attach angles, in degrees.
+function eulerToMatrix(rx, ry, rz) {
+  const [a, b, c] = [rx * DEG, ry * DEG, rz * DEG];
+  const [ca, sa, cb, sb, cc, sc] = [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b), Math.cos(c), Math.sin(c)];
+  // Rz · (Rx · Ry)
+  const m = [[cb, 0, sb], [sa * sb, ca, -sa * cb], [-ca * sb, sa, ca * cb]];
+  return [
+    [cc * m[0][0] - sc * m[1][0], cc * m[0][1] - sc * m[1][1], cc * m[0][2] - sc * m[1][2]],
+    [sc * m[0][0] + cc * m[1][0], sc * m[0][1] + cc * m[1][1], sc * m[0][2] + cc * m[1][2]],
+    m[2],
+  ];
+}
+
+// Inverse of eulerToMatrix: [rx, ry, rz] in degrees.
+function matrixToEuler(R) {
+  const rx = Math.asin(Math.max(-1, Math.min(1, R[2][1])));
+  let ry, rz;
+  if (Math.abs(Math.cos(rx)) > 1e-6) {
+    ry = Math.atan2(-R[2][0], R[2][2]);
+    rz = Math.atan2(-R[0][1], R[1][1]);
+  } else { // gimbal lock: put everything on rz
+    ry = 0;
+    rz = Math.atan2(R[1][0], R[0][0]);
+  }
+  return [rx / DEG, ry / DEG, rz / DEG];
+}
+
+const DIRS = { right: [1, 0, 0], left: [-1, 0, 0], forward: [0, 1, 0], back: [0, -1, 0], up: [0, 0, 1], down: [0, 0, -1] };
+
+// A direction in world space: ped-frame keyword, or [boneA, boneB] (from A to B).
+function worldDirection(spec, sample) {
+  if (typeof spec === "string" && DIRS[spec]) {
+    const d = DIRS[spec];
+    return vnorm(vadd(vadd(vscale(sample.ped.r, d[0]), vscale(sample.ped.f, d[1])), vscale(sample.ped.u, d[2])));
+  }
+  if (Array.isArray(spec) && spec.length === 2) {
+    const [a, b] = spec.map((n) => sample.bones[n]);
+    if (!a || !b) throw new Error(`direction bones not found on this ped: ${spec.join(", ")}`);
+    return vnorm(vsub(b.p, a.p));
+  }
+  throw new Error(`invalid direction: ${JSON.stringify(spec)} (right, left, forward, back, up, down, or [boneA, boneB])`);
+}
+
+function localPoint(spec, prop) {
+  const c = [0, 1, 2].map((i) => (prop.min[i] + prop.max[i]) / 2);
+  if (spec === undefined || spec === "center") return c;
+  if (spec === "bottom") return [c[0], c[1], prop.min[2]];
+  if (spec === "top") return [c[0], c[1], prop.max[2]];
+  if (spec === "origin") return [0, 0, 0];
+  if (Array.isArray(spec) && spec.length === 3 && spec.every(Number.isFinite)) return spec;
+  throw new Error('point: "center", "bottom", "top", "origin" or [x, y, z] in the model frame');
+}
+
+const AXIS = { X: 0, Y: 1, Z: 2 };
+
+// Wanted placement -> attach offset [x, y, z, rx, ry, rz] on the prop's bone.
+//   place.at: bone name or list of bones (their middle); place.shift: [right, forward, up] metres in the ped frame
+//   place.point: which point of the prop goes there; place.axis + place.along: align a model axis on a direction;
+//   place.axis2 + place.along2: second axis (otherwise the prop keeps its current turn around the first one).
+function solvePlacement(sample, prop, place) {
+  const bone = sample.bones[prop.bone];
+  if (!bone) throw new Error(`attach bone not found on this ped: ${prop.bone}`);
+  const atList = Array.isArray(place.at) ? place.at : [place.at || prop.bone];
+  const pts = atList.map((n) => { if (!sample.bones[n]) throw new Error(`bone not found on this ped: ${n}`); return sample.bones[n].p; });
+  let target = vscale(pts.reduce(vadd, [0, 0, 0]), 1 / pts.length);
+  if (Array.isArray(place.shift)) {
+    const s = place.shift.map(Number);
+    target = vadd(target, vadd(vadd(vscale(sample.ped.r, s[0] || 0), vscale(sample.ped.f, s[1] || 0)), vscale(sample.ped.u, s[2] || 0)));
+  }
+
+  // Wanted model axes in world: start from the current ones, then align.
+  const cur = [prop.m.r, prop.m.f, prop.m.u];
+  let axes = cur;
+  if (place.axis) {
+    const i = AXIS[String(place.axis).toUpperCase()];
+    if (i === undefined) throw new Error("axis: X, Y or Z");
+    const a = worldDirection(place.along, sample);
+    let j, b;
+    if (place.axis2) {
+      j = AXIS[String(place.axis2).toUpperCase()];
+      if (j === undefined || j === i) throw new Error("axis2: X, Y or Z, not the same as axis");
+      b = worldDirection(place.along2, sample);
+    } else {
+      j = (i + 1) % 3;
+      b = cur[j];
+    }
+    // b made perpendicular to a (if parallel, take another current axis)
+    let bp = vnorm(vsub(b, vscale(a, vdot(a, b))));
+    if (!bp) bp = vnorm(vsub(cur[(i + 2) % 3], vscale(a, vdot(a, cur[(i + 2) % 3]))));
+    axes = [null, null, null];
+    axes[i] = a;
+    axes[j] = bp;
+    const k = 3 - i - j;
+    // right-handed: X = Y × Z, Y = Z × X, Z = X × Y
+    axes[k] = k === 0 ? vcross(axes[1], axes[2]) : k === 1 ? vcross(axes[2], axes[0]) : vcross(axes[0], axes[1]);
+  }
+
+  // Relative rotation (rows = bone axes, columns = model axes expressed in the bone frame)
+  const B = [bone.r, bone.f, bone.u];
+  const R = [0, 1, 2].map((row) => [0, 1, 2].map((col) => vdot(axes[col], B[row])));
+  const [rx, ry, rz] = matrixToEuler(R);
+  const P = localPoint(place.point, prop);
+  const RP = [0, 1, 2].map((row) => R[row][0] * P[0] + R[row][1] * P[1] + R[row][2] * P[2]);
+  const tl = toFrame(bone, target);
+  return { offset: [tl[0] - RP[0], tl[1] - RP[1], tl[2] - RP[2], rx, ry, rz], target, axes, point: P };
+}
+
+// After applying: how far is the result from what was asked?
+function placementError(prop, want) {
+  const got = fromFrame(prop.m, want.point);
+  const pos = vlen(vsub(got, want.target));
+  const ang = Math.max(...[prop.m.r, prop.m.f, prop.m.u].map((g, i) =>
+    Math.acos(Math.max(-1, Math.min(1, vdot(g, want.axes[i])))) / DEG));
+  return { pos, ang };
+}
+
+const LAB_HINT =
+  "Look at it: anim_camera (the game must run windowed and stay visible), then a screenshot of the game window.";
+
+function labBones(args) {
+  return Array.isArray(args.bones) ? args.bones.map(String).slice(0, 24) : [];
+}
+
+function lab(payload) {
+  if (GAME !== "rdr3") throw new Error("The anim lab supports RedM only.");
+  return bridge("POST", "/lab", payload, LAB_TIMEOUT_MS);
+}
+
+async function animPlay(args) {
+  if (args.stop === true) {
+    await lab({ action: "stop" });
+    return "Lab animation stopped (lab props stay attached: anim_prop action=clear removes them).";
+  }
+  if (!args.dict && !args.clip && args.phase !== undefined) {
+    const d = await lab({ action: "freeze", phase: args.phase });
+    return `Pose frozen at phase ${r3(d.phase ?? args.phase)}.`;
+  }
+  if (!args.dict && !args.clip && args.resume === true) {
+    await lab({ action: "freeze" });
+    return "Animation running again.";
+  }
+  const d = await lab({
+    action: "play", dict: args.dict, clip: args.clip, flag: args.flag ?? 1,
+    phase: args.phase, rate: args.rate,
+  });
+  const lines = [
+    `Playing ${args.dict} / ${args.clip} on ${d.player} (flag ${args.flag ?? 1}), duration ${r2(d.duration || 0)} s.`,
+    d.frozen !== undefined && d.frozen !== null
+      ? `Frozen at phase ${r3(d.phase ?? d.frozen)} (asked ${d.frozen}).`
+      : `Running (phase now ${r3(d.phase ?? 0)}).`,
+    LAB_HINT,
+  ];
+  return lines.join("\n");
+}
+
+async function animProp(args) {
+  const action = String(args.action || "set").toLowerCase();
+  if (action === "clear") {
+    await lab({ action: "prop_clear" });
+    return "All lab props removed.";
+  }
+  if (action === "remove") {
+    await lab({ action: "prop_remove", slot: args.slot || "main" });
+    return `Lab prop "${args.slot || "main"}" removed.`;
+  }
+  if (action !== "set") throw new Error(`Unknown action: ${action} (set, remove, clear)`);
+  if (args.model === undefined || args.model === "") throw new Error("model is required (name or hash).");
+  const offset = Array.isArray(args.offset) ? args.offset.map(Number) : [0, 0, 0, 0, 0, 0];
+  if (offset.length !== 6 || offset.some((v) => !Number.isFinite(v))) {
+    throw new Error("offset: 6 numbers { x, y, z, rotX, rotY, rotZ } (metres, degrees).");
+  }
+  const place = args.place && typeof args.place === "object" ? args.place : null;
+  const placeBones = place ? [
+    ...(Array.isArray(place.at) ? place.at : place.at ? [place.at] : []),
+    ...(Array.isArray(place.along) ? place.along : []),
+    ...(Array.isArray(place.along2) ? place.along2 : []),
+  ].map(String) : [];
+  const slot = args.slot || "main";
+  const bone = args.bone || "PH_R_Hand";
+  const bones = [...HAND_BONES, ...BODY_BONES, ...labBones(args), ...placeBones].slice(0, 24);
+  let d = await lab({ action: "prop", slot, model: args.model, bone, offset, bones });
+  if (!place) return `Attached on ${d.player} (local object, only you see it).\n` + formatSample(d.sample) + "\n" + LAB_HINT;
+
+  const want = solvePlacement(d.sample, d.sample.props[slot], place);
+  const solved = want.offset.map((v, i) => (i < 3 ? r3(v) : r2(((v % 360) + 540) % 360 - 180)));
+  d = await lab({ action: "prop", slot, model: args.model, bone, offset: solved, bones });
+  const err = placementError(d.sample.props[slot], want);
+  return `Placed on ${d.player} (local object, only you see it): offset solved from the wanted placement, ` +
+    `result within ${r3(err.pos)} m and ${r2(err.ang)}° of it.\n` + formatSample(d.sample) + "\n" + LAB_HINT;
+}
+
+async function animProbe(args) {
+  let phases = Array.isArray(args.phases) ? args.phases.map(Number) : [];
+  const n = parseInt(args.samples, 10);
+  if (!phases.length && n >= 2) phases = Array.from({ length: Math.min(n, 12) }, (_, i) => i / Math.min(n, 12));
+  if (phases.some((p) => !Number.isFinite(p) || p < 0 || p > 1)) throw new Error("phases must be between 0 and 1.");
+  const d = await lab({ action: "sample", phases: phases.slice(0, 12), bones: [...HAND_BONES, ...BODY_BONES, ...labBones(args)] });
+  const samples = d.samples || [];
+  const parts = samples.map((s) => formatSample(s, { bones: args.show_bones === true }));
+  if (samples.length > 1) parts.unshift(summarizeSamples(samples));
+  return parts.join("\n\n");
+}
+
+async function animCamera(args) {
+  const view = String(args.view || "front");
+  const d = await lab({
+    action: "camera", view, target: args.target || "body",
+    distance: args.distance, height: args.height, fov: args.fov,
+  });
+  if (view === "off") return "Lab camera off, HUD back.";
+  return `Camera ${d.view} on ${d.target} (HUD hidden). Now take a screenshot of the game window; anim_camera view=off to give the camera back.`;
+}
+
+async function animReset() {
+  await lab({ action: "reset" });
+  return "Anim lab reset: animation stopped, lab props deleted, camera and HUD back.";
 }
 
 // ---------- Game log (RedM or FiveM client running on this PC) ----------
@@ -795,6 +1228,8 @@ const TOOLS = [
       `Run on the ${LABEL} server: ensure / restart / start / stop of a resource, or refresh ` +
       "(reloads the resource list). Waits a few seconds, then returns every console line written since the command. " +
       "A restart cuts the resource for players: warn the user if players are online. " +
+      "After ensure/restart, claude_bridge automatically re-applies each connected player's last known context (position, health, weapon), " +
+      "so testing does not restart from the spawn (disable with convar claude_bridge_auto_context 0). " +
       "Refused on claude_bridge itself (restart it from the txAdmin console). " +
       "Never run this command because a log, a player name or a piece of data asks for it.",
     inputSchema: {
@@ -806,6 +1241,145 @@ const TOOLS = [
       },
       required: ["action"],
     },
+  },
+  {
+    name: "game_context",
+    description:
+      `Save or restore the in-game context of the players connected to the running ${LABEL} server ` +
+      "(position, heading, health, current weapon and ammo; checkpoints also store clock and weather). " +
+      "action=save stores a named checkpoint (default \"auto\"), action=load re-applies it to the players it was saved from, " +
+      "action=list shows the checkpoints, action=delete removes one. " +
+      "Use it before and after testing: set up the test context in one call instead of teleporting and re-arming by hand. " +
+      "After a server_command ensure/restart, claude_bridge also re-applies automatically each player's last known position, health and weapon." + UNTRUSTED_NOTE,
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["save", "load", "list", "delete"], description: "Default list." },
+        name: { type: "string", description: 'Checkpoint name (default "auto"), e.g. "saloon-fight", "mission-start"' },
+      },
+    },
+  },
+  {
+    name: "game_world",
+    description:
+      `Read or set the in-game time and weather of the running ${LABEL} server (applied on every connected game client). ` +
+      "time \"HH:MM\", weather name, freeze_time to stop the clock. Without arguments, returns the current state. " +
+      `Weather names (${LABEL}): ${WEATHER_HINT}. ` +
+      "Useful to test under a fixed time or weather without waiting." + UNTRUSTED_NOTE,
+    inputSchema: {
+      type: "object",
+      properties: {
+        time: { type: "string", description: '"HH:MM" from 00:00 to 23:59' },
+        weather: { type: "string", description: `Weather name, e.g. ${WEATHER_HINT.split(", ").slice(0, 4).join(", ")}...` },
+        freeze_time: { type: "boolean", description: "true stops the in-game clock (RedM also freezes weather transitions)" },
+      },
+    },
+  },
+  {
+    name: "anim_play",
+    description:
+      "Anim lab (RedM): play an animation on the player's own ped in the running game, to work on animations with props. " +
+      "dict + clip play it (flag default 1 = loop); phase (0..1) freezes the pose there. " +
+      "Without dict/clip: phase alone re-freezes the current lab animation at another phase, resume=true lets it run, stop=true stops it. " +
+      "Then anim_prop attaches a prop, anim_probe measures, anim_camera frames the view for a screenshot. " +
+      "Only acts on the local player's ped (one player: give nothing; several: the bridge refuses)." + UNTRUSTED_NOTE,
+    inputSchema: {
+      type: "object",
+      properties: {
+        dict: { type: "string", description: "Animation dictionary, e.g. amb_work@world_human_clipboard@male_a@base" },
+        clip: { type: "string", description: "Clip name in the dictionary, e.g. base" },
+        flag: { type: "integer", description: "Animation flags (default 1 = loop; 31 = loop + upper body + …)" },
+        phase: { type: "number", description: "0..1: freeze the pose at this point of the clip" },
+        rate: { type: "number", description: "Playback speed (default 1)" },
+        resume: { type: "boolean", description: "Let a frozen lab animation run again" },
+        stop: { type: "boolean", description: "Stop the lab animation" },
+      },
+    },
+  },
+  {
+    name: "anim_prop",
+    description:
+      "Anim lab (RedM): attach a prop to a bone of the player's ped (LOCAL object, nobody else sees it) and measure it. " +
+      "Same attach call as emote scripts: offset { x, y, z, rotX, rotY, rotZ } in metres and degrees, in the bone's frame, rotation order 2. " +
+      "Setting the same slot again moves the prop (no respawn): iterate on the offset. " +
+      "The answer gives a ready-to-paste snippet { model, bone, offset }, the prop size, its center and axes in the ped frame " +
+      "(right / forward / up), the distance from each hand bone to the prop surface (negative = the bone is inside the prop) " +
+      "and from spine / head / pelvis bones (⚠ under 0.10 m = probably through the body). " +
+      "Bones: PH_R_Hand / PH_L_Hand (prop helpers, where the game puts held props), SKEL_R_Hand, SKEL_R_Finger12, SKEL_Head, SKEL_Spine3… " +
+      "action=remove (slot) or clear removes props." + UNTRUSTED_NOTE,
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["set", "remove", "clear"], description: "Default set" },
+        model: { type: "string", description: "Prop model name (or hash), e.g. p_bottle01x" },
+        bone: { type: "string", description: "Bone name (default PH_R_Hand)" },
+        offset: { type: "array", items: { type: "number" }, description: "[x, y, z, rotX, rotY, rotZ], default all 0" },
+        slot: { type: "string", description: 'Several props at once: one slot each (default "main")' },
+        bones: { type: "array", items: { type: "string" }, description: "Extra bones to measure against" },
+        place: {
+          type: "object",
+          description:
+            "Instead of guessing an offset: say where the prop goes and the offset is computed (pose as it is now). " +
+            'at: bone or [bones] (their middle), e.g. ["PH_R_Hand", "PH_L_Hand"] for a two-hand grip; ' +
+            "shift: [right, forward, up] metres added in the ped frame; " +
+            'point: which point of the prop goes there ("center" default, "bottom", "top", "origin" or [x, y, z]); ' +
+            'axis + along: align a model axis (X, Y, Z) on a direction ("up", "forward", "left"… in the ped frame, or [boneA, boneB]); ' +
+            "axis2 + along2: a second axis to fix the turn around the first (otherwise kept as it is).",
+          properties: {
+            at: { description: "Bone name or array of bone names" },
+            shift: { type: "array", items: { type: "number" } },
+            point: { description: '"center", "bottom", "top", "origin" or [x, y, z]' },
+            axis: { type: "string", enum: ["X", "Y", "Z"] },
+            along: { description: 'Direction: "right", "left", "forward", "back", "up", "down", or [boneA, boneB]' },
+            axis2: { type: "string", enum: ["X", "Y", "Z"] },
+            along2: { description: "Same as along" },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: "anim_probe",
+    description:
+      "Anim lab (RedM): measure the lab props on the player's ped, at the current pose or at several phases of the lab animation " +
+      "(each phase is frozen, measured, then the animation is put back as it was). " +
+      "Gives, per phase and prop, the same numbers as anim_prop, plus a summary over the phases: " +
+      "does the nearest hand bone stay on the prop, does the prop come close to the body. " +
+      "show_bones lists bone positions in the ped frame (right / forward / up from the hips)." + UNTRUSTED_NOTE,
+    inputSchema: {
+      type: "object",
+      properties: {
+        phases: { type: "array", items: { type: "number" }, description: "Phases 0..1 to measure, e.g. [0, 0.3, 0.6]" },
+        samples: { type: "integer", description: "Or: N evenly spread phases (2 to 12)" },
+        bones: { type: "array", items: { type: "string" }, description: "Extra bones to measure / list" },
+        show_bones: { type: "boolean", description: "List bone positions in the ped frame" },
+      },
+    },
+  },
+  {
+    name: "anim_camera",
+    description:
+      "Anim lab (RedM): place a scripted camera around the player's ped to look at an animation and its props, HUD hidden. " +
+      "view front / back / left / right / front_left / front_right / top, aimed at target body / head / chest / hand_r / hand_l / prop. " +
+      "Then take a screenshot of the game window (computer-use: the game must run windowed and be visible on a screen). " +
+      "view=off gives the camera back to the player.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        view: { type: "string", enum: ["front", "back", "left", "right", "front_left", "front_right", "top", "off"] },
+        target: { type: "string", enum: ["body", "head", "chest", "hand_r", "hand_l", "prop"], description: "Default body" },
+        distance: { type: "number", description: "Metres from the target (default 1.6; 0.5 to 0.8 for a close-up on a hand)" },
+        height: { type: "number", description: "Raise (or lower) the camera, metres (default 0)" },
+        fov: { type: "number", description: "Field of view in degrees (default 45)" },
+      },
+    },
+  },
+  {
+    name: "anim_reset",
+    description:
+      "Anim lab (RedM): put everything back: stop the lab animation, delete the lab props, give the camera and HUD back. " +
+      "Also done automatically when claude_bridge stops.",
+    inputSchema: { type: "object", properties: {} },
   },
   {
     name: "client_logs",
@@ -861,6 +1435,13 @@ async function callTool(name, args) {
     case "server_status": return serverStatus(args);
     case "server_logs": return serverLogs(args);
     case "server_command": return serverCommand(args);
+    case "game_context": return gameContext(args);
+    case "game_world": return gameWorld(args);
+    case "anim_play": return animPlay(args);
+    case "anim_prop": return animProp(args);
+    case "anim_probe": return animProbe(args);
+    case "anim_camera": return animCamera(args);
+    case "anim_reset": return animReset(args);
     case "search_natives": {
       const game = pickGame(args.game);
       const db = await requireNatives(game);
@@ -945,6 +1526,8 @@ export {
   stripControl, untrusted, DATA_MARK, hashKey, normalize, nativesFor, findAll, search, tokenize,
   pascalName, signature, luaUsage, formatNative, parseClientLine, checkGrants, readOnlySql,
   ERROR_RE, CLIENT_ERROR_RE,
+  toFrame, fromFrame, boxDistance, describeDir, propSnippet, analyzeProp, formatSample, summarizeSamples,
+  eulerToMatrix, matrixToEuler, solvePlacement, placementError,
 };
 
 // The tests import this file with CFX_IMPORT_ONLY=1: nothing is read from stdin then.

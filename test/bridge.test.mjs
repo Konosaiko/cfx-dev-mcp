@@ -168,3 +168,66 @@ test("server off: clear message", async () => {
     assert.match(r.text, /FiveM server unreachable/);
   } finally { off.close(); }
 });
+
+// ---------- anim lab ----------
+
+const ID = (p) => ({ r: [1, 0, 0], f: [0, 1, 0], u: [0, 0, 1], p });
+const lab = await startMockBridge({
+  "POST /lab": (req, body) => {
+    const d = JSON.parse(body);
+    if (d.action === "play") return [200, { ok: true, duration: 4.5, phase: d.phase ?? 0.1, frozen: d.phase, player: "John" }];
+    if (d.action === "prop") {
+      return [200, { ok: true, player: "John", sample: {
+        phase: 0.3, ped: ID([0, 0, 0]),
+        bones: { [d.bone]: ID([0.3, 0.4, 0.1]), SKEL_R_Hand: ID([0.3, 0.35, 0.1]) },
+        props: { [d.slot]: { model: d.model, bone: d.bone, offset: d.offset, m: ID([0.3, 0.4, 0.1]), min: [-0.05, -0.05, 0], max: [0.05, 0.05, 0.3] } },
+        missingBones: ["SKEL_X"],
+      } }];
+    }
+    if (d.action === "camera") return [422, { error: "no lab prop to aim at" }];
+    return [200, { ok: true }];
+  },
+});
+const labSrv = startServer({ CFX_GAME: "rdr3", CFX_BRIDGE_URL: lab.url, CFX_BRIDGE_TOKEN: TOKEN });
+after(async () => { labSrv.close(); await lab.close(); });
+
+test("anim_play sends dict, clip, default flag and phase", async () => {
+  const r = await labSrv.call("anim_play", { dict: "amb_work@world_human_clipboard@male_a@base", clip: "base", phase: 0.25 });
+  assert.equal(r.isError, false);
+  assert.match(r.text, /Frozen at phase 0\.25/);
+  const sent = JSON.parse(lab.requests.at(-1).body);
+  assert.deepEqual([sent.action, sent.flag, sent.phase], ["play", 1, 0.25]);
+});
+
+test("anim_prop attaches with default bone and offset, and returns the analysis and snippet", async () => {
+  const r = await labSrv.call("anim_prop", { model: "p_bottle01x" });
+  assert.equal(r.isError, false);
+  const sent = JSON.parse(lab.requests.at(-1).body);
+  assert.equal(sent.bone, "PH_R_Hand");
+  assert.deepEqual(sent.offset, [0, 0, 0, 0, 0, 0]);
+  assert.ok(sent.bones.includes("SKEL_Spine3"));
+  assert.match(r.text, /snippet: \{ model = "p_bottle01x", bone = "PH_R_Hand"/);
+  assert.match(r.text, /bones not found on this ped: SKEL_X/);
+});
+
+test("anim_prop refuses a bad offset before calling the bridge", async () => {
+  const count = lab.requests.length;
+  const r = await labSrv.call("anim_prop", { model: "p_bottle01x", offset: [1, 2, 3] });
+  assert.equal(r.isError, true);
+  assert.equal(lab.requests.length, count);
+});
+
+test("a lab refusal from the game client is a tool error", async () => {
+  const r = await labSrv.call("anim_camera", { view: "front", target: "prop" });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /no lab prop to aim at/);
+});
+
+test("the anim lab refuses FiveM", async () => {
+  const five = startServer({ CFX_GAME: "gta5", CFX_BRIDGE_URL: lab.url, CFX_BRIDGE_TOKEN: TOKEN });
+  try {
+    const r = await five.call("anim_reset", {});
+    assert.equal(r.isError, true);
+    assert.match(r.text, /RedM only/);
+  } finally { five.close(); }
+});

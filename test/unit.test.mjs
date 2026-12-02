@@ -169,3 +169,112 @@ test("error patterns match English and French console lines", () => {
   assert.ok(!S.ERROR_RE.test("Started resource my_shop"));
   assert.ok(S.CLIENT_ERROR_RE.test("SCRIPT ERROR: @my_shop/client.lua:12"));
 });
+
+// ---------- anim lab maths ----------
+
+const ID = (p) => ({ r: [1, 0, 0], f: [0, 1, 0], u: [0, 0, 1], p });
+// Ped turned 90° left: its right is world +Y, its forward world -X.
+const TURNED = (p) => ({ r: [0, 1, 0], f: [-1, 0, 0], u: [0, 0, 1], p });
+
+test("toFrame / fromFrame are inverse, in a turned frame too", () => {
+  const m = TURNED([10, 20, 30]);
+  const l = S.toFrame(m, [9, 20.5, 31]);
+  assert.deepEqual(l.map((v) => Math.round(v * 1e6) / 1e6), [0.5, 1, 1]);
+  assert.deepEqual(S.fromFrame(m, l).map((v) => Math.round(v * 1e6) / 1e6), [9, 20.5, 31]);
+});
+
+test("boxDistance: outside > 0, inside < 0 (depth to the nearest face)", () => {
+  const min = [-0.05, -0.05, 0], max = [0.05, 0.05, 0.3];
+  assert.equal(Math.round(S.boxDistance([0, 0, 0.4], min, max) * 1000) / 1000, 0.1);
+  assert.equal(Math.round(S.boxDistance([0.08, 0, -0.04], min, max) * 1000) / 1000, 0.05);
+  assert.equal(Math.round(S.boxDistance([0, 0.03, 0.15], min, max) * 1000) / 1000, -0.02);
+});
+
+test("describeDir names the dominant axis of the ped frame", () => {
+  assert.equal(S.describeDir([0.1, -0.2, 0.97]), "up 0.97");
+  assert.equal(S.describeDir([0, -0.9, 0.3]), "back 0.9");
+  assert.equal(S.describeDir([-0.8, 0.1, 0]), "left 0.8");
+});
+
+test("propSnippet writes a k_emotes-style props line", () => {
+  assert.equal(S.propSnippet({ model: "p_bottle01x", bone: "PH_R_Hand", offset: [0.01234, 0, -0.1, 90, 0, 12.345] }),
+    '{ model = "p_bottle01x", bone = "PH_R_Hand", offset = { 0.012, 0, -0.1, 90, 0, 12.35 } }');
+  assert.match(S.propSnippet({ model: 587066646, bone: "PH_L_Hand", offset: [0, 0, 0, 0, 0, 0] }), /model = 587066646,/);
+});
+
+const sample = (propPos, phase = 0.5) => ({
+  phase,
+  ped: ID([0, 0, 0]),
+  bones: {
+    PH_R_Hand: ID([0.3, 0.4, 0.1]),
+    SKEL_R_Hand: ID([0.3, 0.35, 0.1]),
+    SKEL_L_Hand: ID([-0.3, 0.4, 0.1]),
+    SKEL_Spine3: ID([0, 0, 0.4]),
+  },
+  props: {
+    main: { model: "p_bottle01x", bone: "PH_R_Hand", offset: [0, 0, 0, 0, 0, 0], m: ID(propPos), min: [-0.05, -0.05, 0], max: [0.05, 0.05, 0.3] },
+  },
+  missingBones: [],
+});
+
+test("analyzeProp: center and axes in the ped frame, hand and body distances", () => {
+  const s = sample([0.3, 0.4, 0.1]);
+  const a = S.analyzeProp(s, s.props.main);
+  assert.deepEqual(a.centerPed.map((v) => Math.round(v * 100) / 100), [0.3, 0.4, 0.25]);
+  assert.deepEqual(a.size.map((v) => Math.round(v * 100) / 100), [0.1, 0.1, 0.3]);
+  assert.equal(S.describeDir(a.axesPed.Z), "up 1");
+  const hand = Object.fromEntries(a.hands.map((h) => [h.bone, Math.round(h.d * 1000) / 1000]));
+  assert.equal(hand.SKEL_R_Hand, 0); // on the box face
+  assert.equal(hand.SKEL_L_Hand, 0.55);
+  assert.ok(a.body[0].d > 0.3);
+});
+
+test("formatSample warns when the prop goes through the body", () => {
+  const out = S.formatSample(sample([0, 0, 0.3]));
+  assert.match(out, /phase 0\.5/);
+  assert.match(out, /snippet: \{ model = "p_bottle01x"/);
+  assert.match(out, /SKEL_Spine3 -[\d.]+ \(inside\)/);
+  assert.match(out, /probably through the body/);
+});
+
+test("summarizeSamples gives the hand range and the worst body phase", () => {
+  const out = S.summarizeSamples([sample([0.3, 0.4, 0.1], 0), sample([0, 0, 0.3], 0.5)]);
+  assert.match(out, /prop "main" over 2 phases: nearest hand bone/);
+  assert.match(out, /closest body bone SKEL_Spine3 -[\d.]+ m at phase 0\.5 ⚠/);
+});
+
+test("eulerToMatrix matches the attach rotation measured in game (30, 40, 50)", () => {
+  const R = S.eulerToMatrix(30, 40, 50);
+  const col = (j) => R.map((r) => Math.round(r[j] * 1000) / 1000);
+  assert.deepEqual(col(0), [0.246, 0.793, -0.557]);
+  assert.deepEqual(col(1), [-0.663, 0.557, 0.5]);
+  assert.deepEqual(col(2), [0.707, 0.246, 0.663]);
+});
+
+test("matrixToEuler gives back the same rotation", () => {
+  for (const e of [[10, 20, 30], [-80, 170, -45], [0, 0, 0], [89, -30, 120]]) {
+    const a = S.eulerToMatrix(...e).flat();
+    const b = S.eulerToMatrix(...S.matrixToEuler(S.eulerToMatrix(...e))).flat();
+    a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9, `${e}`));
+  }
+});
+
+test("solvePlacement: a bar between both hands, along the hand-to-hand line", () => {
+  const bone = { r: [0, 1, 0], f: [-1, 0, 0], u: [0, 0, 1], p: [0.2, 0.4, -0.1] }; // turned bone frame
+  const s = {
+    ped: ID([0, 0, 0]),
+    bones: { PH_R_HandStrap_00: bone, PH_R_Hand: ID([0.2, 0.4, -0.1]), PH_L_Hand: ID([-0.2, 0.4, -0.1]) },
+  };
+  const prop = { model: "bar", bone: "PH_R_HandStrap_00", m: { ...bone }, min: [-0.02, -0.02, 0], max: [0.02, 0.02, 2.4] };
+  const want = S.solvePlacement(s, prop, { at: ["PH_R_Hand", "PH_L_Hand"], axis: "Z", along: ["PH_R_Hand", "PH_L_Hand"] });
+  // apply the solved offset the way the game does: world = bone ∘ (offset)
+  const [x, y, z, rx, ry, rz] = want.offset;
+  const R = S.eulerToMatrix(rx, ry, rz);
+  const B = [bone.r, bone.f, bone.u];
+  const toWorld = (v) => [0, 1, 2].map((i) => B[0][i] * v[0] + B[1][i] * v[1] + B[2][i] * v[2]);
+  const col = (j) => [R[0][j], R[1][j], R[2][j]];
+  const m = { r: toWorld(col(0)), f: toWorld(col(1)), u: toWorld(col(2)), p: S.fromFrame(bone, [x, y, z]) };
+  const err = S.placementError({ ...prop, m }, want);
+  assert.ok(err.pos < 1e-9 && err.ang < 1e-6, JSON.stringify(err));
+  assert.deepEqual(m.u.map((v) => Math.round(v * 1000) / 1000), [-1, 0, 0]); // bar points to the left hand
+});
