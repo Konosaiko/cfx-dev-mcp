@@ -46,9 +46,9 @@ test("without project settings, only the native tools are listed", async () => {
   assert.deepEqual(m.result.tools.map((t) => t.name).sort(), ["get_native", "list_namespaces", "search_natives"]);
 });
 
-test("with project settings, all 9 tools are listed, well formed and in English", async () => {
+test("with project settings, all 16 tools are listed, well formed and in English", async () => {
   const { result } = await project.request("tools/list", {});
-  assert.equal(result.tools.length, 9);
+  assert.equal(result.tools.length, 16);
   for (const t of result.tools) {
     assert.match(t.name, /^[a-z_]+$/);
     assert.equal(typeof t.description, "string");

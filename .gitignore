@@ -2,6 +2,7 @@ node_modules/
 data/
 *.log
 .env
+resource/claude_bridge/checkpoints.json
 
 # test fixtures are tracked
 !test/fixtures/**/*.log

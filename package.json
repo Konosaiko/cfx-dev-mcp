@@ -1,6 +1,6 @@
 {
   "name": "cfx-dev-mcp",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Local MCP server for RedM and FiveM development: RDR3, GTA V and Cfx natives, server bridge, game logs, read-only database.",
   "type": "module",
   "main": "server.mjs",
